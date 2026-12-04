@@ -40,7 +40,9 @@ def test_stat_regularite_compliance_score():
         MesureRegularite.taux_de_conformite: [33.0, 52.14, 65.0],
         MesureRegularite.taux_absence_de_donnees: [20.0, 28.57, 0.0],
         MesureRegularite.non_conforme:[0, 0, 0],
-        MesureRegularite.semi_conforme:[1, 1, 1]
+        MesureRegularite.semi_conforme:[1, 1, 1],
+        # Les premiers passages sont exclus du dénombrement des intervalles conformes
+        MesureRegularite.conforme: [0, 3, 0]
     })
 
     # When
@@ -101,7 +103,8 @@ def test_stat_regularite_compliance_score_no_high_frequency():
         MesureRegularite.taux_de_conformite: [100.],
         MesureRegularite.taux_absence_de_donnees: [0.],
         MesureRegularite.non_conforme: [0],
-        MesureRegularite.semi_conforme: [0]
+        MesureRegularite.semi_conforme: [0],
+        MesureRegularite.conforme: [0]
     })
 
     # When
