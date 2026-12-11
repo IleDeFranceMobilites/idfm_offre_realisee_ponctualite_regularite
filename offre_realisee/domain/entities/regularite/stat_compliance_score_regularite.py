@@ -10,6 +10,10 @@ _SI_VALUES_SET = {
 # NOMBRE_MESURES_REELLES. Jamais exposé en sortie.
 _NOMBRE_PREMIERS_PASSAGES = 'NOMBRE_PREMIERS_PASSAGES'
 
+# Indicateur intermédiaire d'intervalle conforme (score de 1) hors premier passage de chaque arrêt, qui est forcé à
+# "conforme" par convention sans correspondre à un intervalle mesuré. Jamais exposé en sortie.
+_EST_INTERVALLE_CONFORME = 'EST_INTERVALLE_CONFORME'
+
 # La situation inacceptable de capacité d'emport fera l'objet d'un calcul à part entière, dont les règles ne sont pas
 # encore arrêtées. En attendant, elle est fixée à 0 : la colonne existe en sortie mais ne pénalise aucune ligne.
 CAPACITE_EMPORT = 0
@@ -23,6 +27,8 @@ def stat_compliance_score_regularite(
     au moins un arrêt haute fréquence sur la période analysée).
     La formule de calcul du taux de conformité est :
     [somme des score de conformité] / [nombre de passages théoriques] * 100.
+    Le nombre d'intervalles conformes (CONFORME) est compté hors premier passage de chaque arrêt, de sorte que
+    CONFORME + SEMI_CONFORME + NON_CONFORME + situations inacceptables = NOMBRE_MESURES_REELLES.
     Le nombre de situations inacceptables par typologie et total sont sommées par ligne. La situation inacceptable de
     capacité d'emport est fixée à 0 en attendant que son mode de calcul soit défini, mais elle est déjà comptée dans
     le total.
@@ -57,12 +63,18 @@ def stat_compliance_score_regularite(
     if df.empty:
         return pd.DataFrame()
 
+    df = df.assign(**{_EST_INTERVALLE_CONFORME: (
+        (df[MesureRegularite.resultat] == ComplianceType.compliant)
+        & ~df[MesureRegularite.est_premier_passage].astype(bool)
+    )})
+
     # Aggregate stops results by lignes
     df = df.groupby([MesureRegularite.ligne] + metadata_cols).agg(**{
         MesureRegularite.nombre_reel: (MesureRegularite.resultat, 'count'),
         MesureRegularite.score_de_conformite: (
             MesureRegularite.resultat, lambda x: x[~x.isin(_SI_VALUES_SET)].sum()
         ),
+        MesureRegularite.conforme: (_EST_INTERVALLE_CONFORME, 'sum'),
         MesureRegularite.semi_conforme: (
             MesureRegularite.resultat,
             lambda x: x.isin({ComplianceType.semi_compliant[MesureType.regularite]}).sum()

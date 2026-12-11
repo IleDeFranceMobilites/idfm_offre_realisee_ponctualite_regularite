@@ -191,6 +191,7 @@ class MesureRegularite(Mesure):
     resultat_inf = 'RESULTAT' + Borne.inf
     resultat_sup = 'RESULTAT' + Borne.sup
     score_de_conformite = 'SCORE_DE_CONFORMITE'
+    conforme = "CONFORME"
     semi_conforme = "SEMI_CONFORME"
     non_conforme = "NON_CONFORME"
     situation_inacceptable_train_de_bus = 'SITUATION_INACCEPTABLE_TRAIN_DE_BUS'
@@ -206,6 +207,7 @@ class MesureRegularite(Mesure):
         situation_inacceptable_total,
     ]
     situtation_conforme_types = [
+        conforme,
         semi_conforme,
         non_conforme
     ]
@@ -216,6 +218,7 @@ class MesureRegularite(Mesure):
         nombre_mesures_reelles,
         non_passage_arret,
         score_de_conformite,
+        conforme,
         semi_conforme,
         non_conforme,
         *situation_inacceptable_types,
