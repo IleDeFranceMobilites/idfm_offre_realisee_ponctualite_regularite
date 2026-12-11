@@ -1,7 +1,7 @@
 import pandas as pd
 
 from offre_realisee.config.offre_realisee_config import MesurePonctualite, MesureRegularite
-from offre_realisee.domain.usecases.aggregate_mesure_qs import aggregate_df
+from offre_realisee.domain.entities.aggregation.aggregate_df import aggregate_df
 
 
 def test_aggregate_df_ponctualite_sums_conformite_counters():
