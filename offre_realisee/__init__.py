@@ -81,19 +81,19 @@ def compute_qs(
                 file_system_handler=file_system_handler, date_range=date_range, n_thread=n_thread)
 
     if aggregation:
-        for aggregation_level in [AggregationLevel.by_period, AggregationLevel.by_period_weekdays]:
-            if ponctualite:
-                aggregate_mesure_qs(
-                    file_system_handler=file_system_handler, date_range=date_range, dsp="",
-                    aggregation_level=aggregation_level, mesure_type=MesureType.ponctualite,
-                    periode_ete=(periode_ete_start_date, periode_ete_end_date),
-                    list_journees_exceptionnelles=list_journees_exceptionnelles)
-            if regularite:
-                aggregate_mesure_qs(
-                    file_system_handler=file_system_handler, date_range=date_range, dsp="",
-                    aggregation_level=aggregation_level, mesure_type=MesureType.regularite,
-                    periode_ete=(periode_ete_start_date, periode_ete_end_date),
-                    list_journees_exceptionnelles=list_journees_exceptionnelles)
+        aggregation_levels = [AggregationLevel.by_period, AggregationLevel.by_period_weekdays]
+        if ponctualite:
+            aggregate_mesure_qs(
+                file_system_handler=file_system_handler, date_range=date_range, dsp="",
+                aggregation_level=aggregation_levels, mesure_type=MesureType.ponctualite,
+                periode_ete=(periode_ete_start_date, periode_ete_end_date),
+                list_journees_exceptionnelles=list_journees_exceptionnelles, n_thread=n_thread)
+        if regularite:
+            aggregate_mesure_qs(
+                file_system_handler=file_system_handler, date_range=date_range, dsp="",
+                aggregation_level=aggregation_levels, mesure_type=MesureType.regularite,
+                periode_ete=(periode_ete_start_date, periode_ete_end_date),
+                list_journees_exceptionnelles=list_journees_exceptionnelles, n_thread=n_thread)
 
 
 def main():  # noqa
