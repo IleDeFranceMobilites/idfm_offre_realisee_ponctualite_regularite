@@ -1,7 +1,6 @@
 # Optimisation de l'agrégation des mesures QS
 
-L'agrégation d'une année de mesures QS passe de 5,5 s à 1,65 s, avec des CSV de sortie strictement identiques.
-Branche `perf/optimise-aggregation-qs`, commit `e193b0e`.
+L'agrégation d'une année de mesures QS passe de 6,0 s à 2,0 s, avec des CSV de sortie strictement identiques.
 
 ## Contexte
 
@@ -13,7 +12,7 @@ régularité). Sur une année, ce calcul était lent.
 ## Diagnostic
 
 Deux postes expliquent 90 % du temps : la relecture des CSV journaliers et le parsing répété du calendrier
-scolaire. Profilage `cProfile` d'un run de 8,4 s sur une année synthétique :
+scolaire. Profilage `cProfile` sur une année synthétique :
 
 | Poste                                                | Part du temps | Cause                                                                                                       |
 |:-----------------------------------------------------|:--------------|:------------------------------------------------------------------------------------------------------------|
@@ -39,22 +38,52 @@ Le test unitaire de `aggregate_df` est déplacé dans `tests/test_unit/domain/en
 
 ## Résultats et non-régression
 
-Le temps d'agrégation d'une année est divisé par 2,1 sans parallélisme et par 3,3 avec 6 threads.
+Le temps d'agrégation d'une année est divisé par 2,2 sans parallélisme et par 3 avec 6 threads.
 
-| Version                 | Temps total (s) | Gain  |
-|:------------------------|:----------------|:------|
-| Avant (`cce168a`)       | 5,49            | —     |
-| Après, `n_thread=1`     | 2,60            | × 2,1 |
-| Après, `n_thread=6`     | 1,65            | × 3,3 |
+| Version                 | Médiane (s) | Min – max (s) | Gain  |
+|:------------------------|:------------|:--------------|:------|
+| Avant (branche `main`)  | 5,99        | 5,24 – 7,04   | —     |
+| Après, `n_thread=1`     | 2,73        | 2,41 – 3,36   | × 2,2 |
+| Après, `n_thread=6`     | 2,01        | 1,81 – 2,20   | × 3,0 |
 
-Données : 365 jours × 1500 lignes, ponctualité et régularité (730 CSV journaliers), les 2 niveaux lancés par
-`compute_qs` (24 CSV agrégés). Données synthétiques : pas encore de mesure sur le volume réel.
+Conditions de mesure :
+
+- données : 365 jours × 1500 lignes, ponctualité et régularité (730 CSV journaliers), les 2 niveaux lancés par
+  `compute_qs` (24 CSV agrégés). Données synthétiques : pas encore de mesure sur le volume réel ;
+- environnement : Python 3.12, dépendances de `requirements.txt` (pandas 2.2.3), comme en CI ;
+- 10 runs par version, chacun dans un process Python séparé, logs désactivés ;
+- les temps varient de ±15 % d'un run à l'autre (ouverture de fichiers sur poste de travail) : seuls les écarts
+  nets sont significatifs.
+
+Répartition du temps, mesurée en mono-thread (moyenne de 3 runs) :
+
+| Poste                                    | Avant  | Après  |
+|:-----------------------------------------|:-------|:-------|
+| Lecture des CSV journaliers              | 4,08 s | 2,01 s |
+| Nombre de fichiers lus                   | 1456   | 728    |
+| Calendrier scolaire, `concat`, `groupby` | 1,22 s | 0,45 s |
+| Écriture des CSV agrégés                 | 0,18 s | 0,18 s |
+
+La lecture des CSV représente désormais 75 % du temps : environ 1 ms pour ouvrir chaque fichier et 1,5 ms pour le
+parser. L'agrégation est donc limitée par les entrées/sorties.
 
 Non-régression :
 
-- les 24 CSV agrégés sont identiques octet par octet à ceux de l'ancienne version (`diff -r`) ;
-- les 93 tests de la suite passent ;
+- les 24 CSV agrégés sont identiques octet par octet à ceux de `main` (`diff -r`), y compris avec des scores de
+  conformité décimaux (l'ordre des sommes flottantes est conservé) ;
+- les 93 tests de la suite passent (Python 3.12, `requirements.txt`) ;
 - `flake8 offre_realisee` ne signale rien.
+
+## Pistes testées et écartées
+
+Mesurées dans les mêmes conditions, sans gain au-delà du bruit de mesure. Elles ne sont donc pas retenues, car elles
+ajoutent de la complexité.
+
+| Piste                                                                    | Résultat                                                                      |
+|:-------------------------------------------------------------------------|:------------------------------------------------------------------------------|
+| Ne lire que `LIGNE` et les colonnes sommées (`usecols`)                  | Gain de 0 à 30 % sur le parsing selon la version de pandas, nul avec 6 threads |
+| Moteur `engine="pyarrow"` de `read_csv`                                  | Plus lent en mono-thread sur ces petits fichiers, gain faible et instable sinon |
+| Un seul `concat` de l'année puis un `groupby` (période, ligne) par niveau | Gain de l'ordre de 0,1 s : le calcul pèse déjà peu face à la lecture           |
 
 ## Compatibilité
 
@@ -73,7 +102,8 @@ type de mesure pour un an). Le format des fichiers d'entrée et de sortie ne cha
 
 ## Pistes suivantes
 
-Avec 1 thread, le temps restant vient presque entièrement de la lecture des CSV.
+Le temps restant vient presque entièrement de l'ouverture et du parsing des 730 CSV : seul un changement de format
+apporterait un nouveau gain significatif.
 
 - Mesurer sur le volume réel d'une année, en lançant séparément `--no-mesure` et `--no-aggregation`, pour savoir si
   la lenteur ressentie vient de l'étape mesure (`create_mesure_qs_*`) plutôt que de l'agrégation.
@@ -84,10 +114,12 @@ Avec 1 thread, le temps restant vient presque entièrement de la lecture des CSV
 
 ## Reproduire le benchmark
 
+Dans un environnement Python 3.12 avec les dépendances de `requirements.txt` :
+
 1. Générer une année synthétique (365 jours × 1500 lignes par type de mesure) dans un dossier `data/` : un
    `input/calendrier_scolaire.parquet` (celui de `tests/test_data/input/` convient) et un CSV par jour dans
    `output/<mesure_type>/mesure_<mesure_type>_<YYYY_MM_DD>.csv`, avec les colonnes de `Mesure.column_order`.
-2. Chronométrer l'ancienne version : un appel à `aggregate_mesure_qs` par niveau et par type de mesure.
+2. Chronométrer la version de `main` : un appel à `aggregate_mesure_qs` par niveau et par type de mesure.
 3. Chronométrer la nouvelle : un appel par type de mesure avec
    `aggregation_level=[AggregationLevel.by_period, AggregationLevel.by_period_weekdays]` et `n_thread` = 1 puis 6.
 4. Comparer les sorties avec `diff -r` sur `output/by_period` et `output/by_period_weekdays`.
