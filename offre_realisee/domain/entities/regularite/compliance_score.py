@@ -1,4 +1,6 @@
 from datetime import timedelta
+from typing import Optional
+
 import numpy as np
 import pandas as pd
 
@@ -111,7 +113,9 @@ def select_best_score_if_equals(df_score: pd.DataFrame) -> pd.DataFrame:
     return df_score
 
 
-def set_first_record_to_compliant(df_score: pd.DataFrame) -> pd.DataFrame:
+def set_first_record_to_compliant(
+        df_score: pd.DataFrame, index_premiers_passages: Optional[np.ndarray] = None
+) -> pd.DataFrame:
     """Fixe un score de conformité pour la régularité "conforme" au premier passage de la période analysée.
     Le premier passage est toujours considéré comme "conforme" car il n'y a pas de passage précédent permettant de
     calculer un intervalle. Ce premier passage est également marqué via EST_PREMIER_PASSAGE, afin de pouvoir
@@ -121,23 +125,27 @@ def set_first_record_to_compliant(df_score: pd.DataFrame) -> pd.DataFrame:
     ----------
     df_score : DataFrame
         DataFrame qui contient les scores de conformité
+    index_premiers_passages : ndarray, optionnel
+        Index des premiers passages (un par arrêt) si le DataFrame contient plusieurs arrêts. Par défaut, le passage
+        dont l'heure réelle est la plus petite.
 
     Returns
     ----------
     df_score : DataFrame
         DataFrame qui contient les scores de conformité auxquels on a fixé le score de conformité du premier passage
     """
-    first_record_idx = df_score[MesureRegularite.heure_reelle].idxmin()
+    if index_premiers_passages is None:
+        index_premiers_passages = df_score[MesureRegularite.heure_reelle].idxmin()
 
-    df_score.loc[first_record_idx, MesureRegularite.resultat] = ComplianceType.compliant
+    df_score.loc[index_premiers_passages, MesureRegularite.resultat] = ComplianceType.compliant
 
     df_score[MesureRegularite.est_premier_passage] = False
-    df_score.loc[first_record_idx, MesureRegularite.est_premier_passage] = True
+    df_score.loc[index_premiers_passages, MesureRegularite.est_premier_passage] = True
 
     return df_score
 
 
-def choose_best_score(df: pd.DataFrame) -> pd.DataFrame:
+def choose_best_score(df: pd.DataFrame, index_premiers_passages: Optional[np.ndarray] = None) -> pd.DataFrame:
     """Sélectionne le score de conformité pour la régularité le plus optimal pour chaque passage réel d'un arrêt.
     Trois situations sont possibles :
     1. les intervalles supérieurs et inférieurs ne sont pas identiques, alors on sélectionne le plus petit intervalle de
@@ -149,6 +157,8 @@ def choose_best_score(df: pd.DataFrame) -> pd.DataFrame:
     ----------
     df : DataFrame
         Dataframe en entrée qui contient les scores de conformité de la borne inférieure er borne supérieure
+    index_premiers_passages : ndarray, optionnel
+        Index des premiers passages de chaque arrêt (cf. set_first_record_to_compliant).
 
     Returns
     ----------
@@ -160,7 +170,7 @@ def choose_best_score(df: pd.DataFrame) -> pd.DataFrame:
 
     df_score = select_closest_defined_time_result(df_score)
     df_score = select_best_score_if_equals(df_score)
-    df_score = set_first_record_to_compliant(df_score)
+    df_score = set_first_record_to_compliant(df_score, index_premiers_passages)
 
     result_df = df_score[[
         MesureRegularite.heure_reelle, MesureRegularite.resultat, MesureRegularite.est_premier_passage

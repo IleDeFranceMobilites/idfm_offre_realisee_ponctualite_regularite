@@ -19,6 +19,8 @@ def drop_stop_without_real_time(df: pd.DataFrame) -> pd.DataFrame:
     """
     if df[InputColumns.heure_reelle].isna().all():
         return df
-    return df.groupby(InputColumns.arret).filter(
-        lambda x: x[InputColumns.heure_reelle].notna().any()
-    )
+
+    a_une_heure_reelle = df[InputColumns.heure_reelle].notna()
+    arrets_desservis = df.loc[a_une_heure_reelle, InputColumns.arret].dropna().unique()
+
+    return df[df[InputColumns.arret].isin(arrets_desservis)]
