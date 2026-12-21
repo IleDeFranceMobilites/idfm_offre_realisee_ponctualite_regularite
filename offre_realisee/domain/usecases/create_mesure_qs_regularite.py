@@ -1,13 +1,11 @@
 from datetime import date
 from functools import partial
 
-import pandas as pd
-from multiprocess import Pool
-
 from offre_realisee.config.logger import logger
 from offre_realisee.config.offre_realisee_config import MesureType
 from offre_realisee.domain.entities.drop_stop_without_real_time import drop_stop_without_real_time
 from offre_realisee.domain.port.file_system_handler import FileSystemHandler
+from offre_realisee.domain.usecases.calcul_en_parallele import calcule_par_lots_de_lignes, traite_plage_de_dates
 from offre_realisee.domain.entities.regularite.compute_regularite_stat_from_dataframe import (
     compute_regularite_stat_from_dataframe)
 
@@ -17,7 +15,7 @@ NUMBER_OF_PARALLEL_PROCESS = 6
 
 def create_mesure_qs_regularite(
         file_system_handler: FileSystemHandler,
-        date: date, dsp: str = "", ligne: str = "", metadata_cols: list[str] = [],
+        date: date, dsp: str = "", ligne: str = "", metadata_cols: list[str] = [], n_thread: int = 1
 ):
     """Crée et sauvegarde les mesures de qualité de service de type régularité.
 
@@ -36,6 +34,8 @@ def create_mesure_qs_regularite(
         Ligne pour laquelle les mesures de qualité de service doivent être calculées, par défaut à "".
     metadata_cols: list[str]
         Colonnes contenant des méta informations invariables par lignes qui doivent être conservées, par défaut à [].
+    n_thread: int
+        Nombre de processus en parallèle, les lignes de la journée étant réparties entre eux, par défaut à 1.
     """
 
     logger.info(f'Process: {date.strftime("%Y-%m-%d")}')
@@ -49,8 +49,10 @@ def create_mesure_qs_regularite(
     # Un arrêt sans aucune heure réelle n'est pas pris en compte, il peut s'agir d'un arrêt non desservi.
     df_offre_realisee = drop_stop_without_real_time(df_offre_realisee)
 
-    df_stat_regularite = compute_regularite_stat_from_dataframe(
-        df_offre_realisee=df_offre_realisee, metadata_cols=metadata_cols)
+    df_stat_regularite = calcule_par_lots_de_lignes(
+        df_offre_realisee,
+        partial(compute_regularite_stat_from_dataframe, metadata_cols=metadata_cols),
+        n_thread=n_thread)
 
     # Si le dataframe ne contient pas suffisament de données pour calculer de la régulartié, on ne sauvegarde rien
     if df_stat_regularite.empty:
@@ -82,12 +84,9 @@ def create_mesure_qs_regularite_date_range(
     n_thread: int
         Nombre de processus en parallèle.
     """
-    date_range_list = pd.date_range(start=date_range[0], end=date_range[1])
-
     create_mesure_qs_regularite_partial = partial(
         create_mesure_qs_regularite,
         file_system_handler=file_system_handler, dsp=dsp, ligne=ligne, metadata_cols=metadata_cols,
     )
 
-    with Pool(processes=n_thread) as pool:
-        pool.map(lambda date: create_mesure_qs_regularite_partial(date=date), date_range_list)
+    traite_plage_de_dates(create_mesure_qs_regularite_partial, date_range, n_thread)

@@ -78,3 +78,22 @@ def test_drop_duplicates_heure_theorique_with_null():
 
     # Then
     pd.testing.assert_frame_equal(result.reset_index(drop=True), expected_result)
+
+
+def test_drop_duplicates_heure_theorique_garde_l_ordre_des_lignes_a_egalite_d_heure_reelle():
+    # Given
+    nombre_passages = 100
+    df = pd.DataFrame({
+        InputColumns.ligne: 'A',
+        InputColumns.sens: 1,
+        InputColumns.arret: range(nombre_passages),
+        InputColumns.is_terminus: False,
+        InputColumns.heure_theorique: datetime(2024, 1, 1, 10, 0),
+        InputColumns.heure_reelle: datetime(2024, 1, 1, 10, 5),
+    })
+
+    # When
+    result = drop_duplicates_heure_theorique(df)
+
+    # Assert
+    assert result[InputColumns.arret].tolist() == list(range(nombre_passages))
