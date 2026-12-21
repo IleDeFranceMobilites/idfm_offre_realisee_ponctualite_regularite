@@ -14,7 +14,7 @@
 
 ## Résultats
 
-Données synthétiques, 8 cœurs partagés. Pipeline complet (mesure + agrégation), ancien code = commit `cc169c3`.
+Données synthétiques. Pipeline complet (mesure + agrégation), comparé au code avant optimisation.
 
 | Cas                              | Ancien | Nouveau, 1 processus | 4 processus | 8 processus |
 |:---------------------------------|-------:|---------------------:|------------:|------------:|
@@ -128,8 +128,7 @@ identiques, et le résultat à 1 processus est inchangé.
   jour est plus rapide (pipeline complet : 6,3 s à 8 processus contre 3,4 s à 4 processus ; calcul seul : 1,33 s contre 1,10 s).
 - Un lot ne peut pas être plus petit que la plus grosse ligne de transport.
 - Mémoire non mesurée en mode lots (les données peuvent être copiées dans chaque processus selon la méthode de création).
-- Mesures faites sur une machine partagée : les temps varient d'une session à l'autre ; les gains sont des rapports
-  mesurés dans une même session.
+- Les temps varient d'une session de mesure à l'autre ; les gains sont des rapports mesurés dans une même session.
 - Les anciens chiffres de gain par optimisation (version précédente de ce document) ont été retirés : les versions
   intermédiaires n'existent plus, ils ne sont pas reproductibles.
 
