@@ -74,3 +74,35 @@ def test_score_hf():
 
     # Then
     assert np.array_equal(result, expected_result, equal_nan=True)
+
+
+def test_score_terminus_en_avance_reste_conforme_meme_sans_assignation():
+    # Given
+    matrix = np.array([
+        [timedelta(minutes=-90).total_seconds(), timedelta(minutes=-5).total_seconds()],
+        [timedelta(minutes=-90).total_seconds(), timedelta(minutes=-5).total_seconds()],
+    ])
+    is_terminus = np.array([True, False])
+    next_theorique_interval = [[timedelta(minutes=10).total_seconds()], [np.nan]]
+
+    # When
+    result = score(FrequenceType.basse_frequence, matrix, is_terminus, next_theorique_interval)
+
+    # Then
+    assert np.array_equal(result, np.array([
+        [ComplianceType.compliant_advance, ComplianceType.compliant_advance],
+        [ComplianceType.situation_inacceptable_absence, ComplianceType.situation_inacceptable_avance],
+    ]))
+
+
+def test_score_passage_avant_le_passage_theorique_precedent_n_est_pas_assigne():
+    # Given : l'intervalle précédent de la 2e ligne (4 min) est dépassé par un écart de -5 min
+    matrix = np.array([[0.], [timedelta(minutes=-5).total_seconds()]])
+    is_terminus = np.array([False, False])
+    next_theorique_interval = [[timedelta(minutes=4).total_seconds()], [np.nan]]
+
+    # When
+    result = score(FrequenceType.basse_frequence, matrix, is_terminus, next_theorique_interval)
+
+    # Then
+    assert result[1, 0] == ComplianceType.situation_inacceptable_absence

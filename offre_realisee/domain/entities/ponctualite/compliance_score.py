@@ -1,9 +1,17 @@
 from datetime import timedelta
 
 import numpy as np
+from numba import njit
+
 from offre_realisee.config.offre_realisee_config import FrequenceType, ComplianceType, MesureType
 
 _ThresholdType = dict[FrequenceType, timedelta]
+
+_SCORE_ABSENCE = ComplianceType.situation_inacceptable_absence
+_SCORE_AVANCE_SI = ComplianceType.situation_inacceptable_avance
+_SCORE_RETARD_SI = ComplianceType.situation_inacceptable_retard
+_SCORE_CONFORME_AVANCE = ComplianceType.compliant_advance
+_SCORE_CONFORME_RETARD = ComplianceType.compliant_delay
 
 
 class FrequencyThreshold:
@@ -64,51 +72,78 @@ def score(freq: FrequenceType, matrix: np.ndarray, is_terminus: np.ndarray,
         - ComplianceType.situation_inacceptable_avance (-999900): En avance.
         - ComplianceType.situation_inacceptable_absence (-999000): Pas de données.
     """
-    matrix_score = np.empty(matrix.shape)
-    matrix_score[:] = np.nan
-
-    # Calcul de la compliance des arrêts
-    matrix_score[
-        (matrix > FrequencyThreshold.lower_si[freq]) & (matrix <= FrequencyThreshold.compliance_avance[freq])
-    ] = ComplianceType.compliant_advance
-    matrix_score[
-        (matrix > FrequencyThreshold.compliance_avance[freq]) & (matrix <= FrequencyThreshold.compliance_retard[freq])
-        ] = ComplianceType.compliant_delay
-    matrix_score[
-        (matrix > FrequencyThreshold.compliance_retard[freq]) & (matrix <= FrequencyThreshold.semi_compliance[freq])
-    ] = ComplianceType.semi_compliant[MesureType.ponctualite][freq]
-    matrix_score[
-        (matrix > FrequencyThreshold.semi_compliance[freq]) & (matrix < FrequencyThreshold.upper_si[freq])
-    ] = ComplianceType.not_compliant[MesureType.ponctualite][freq]
-
-    # Entre la borne haute de non compliance et une heure de retard: SI de retard
-    matrix_score[(matrix >= FrequencyThreshold.upper_si[freq])] = ComplianceType.situation_inacceptable_retard
-
-    # Entre la borne inférieur de non compliance et une heure d'avance: SI d'avance
-    matrix_score[(matrix <= FrequencyThreshold.lower_si[freq])] = ComplianceType.situation_inacceptable_avance
-
-    # Un passage à plus d'une heure de retard ou plus d'une heure d'avance n'est pas assigné
-    matrix_score[(matrix > FrequencyThreshold.late_train[freq])] = ComplianceType.situation_inacceptable_absence
-    matrix_score[(matrix < FrequencyThreshold.early_train[freq])] = ComplianceType.situation_inacceptable_absence
-
-    # Exception - Le bus passe après l'arrêt suivant : il n'est pas assigné
-    where_next_theorique_lower_than_reelle = np.where(matrix > next_theorique_interval)
-    matrix_score[where_next_theorique_lower_than_reelle] = ComplianceType.situation_inacceptable_absence
-
-    # Exception - Le bus passe avant l'arrêt précédent : il n'est pas assigné
-    where_prev_theorique_greater_than_reelle = np.where(matrix < -np.roll(next_theorique_interval, 1))
-    matrix_score[where_prev_theorique_greater_than_reelle] = ComplianceType.situation_inacceptable_absence
-
-    # Exception - bus en avance au terminus : il est compliant
-    where_is_terminus = np.where(is_terminus)
-    matrix_score[where_is_terminus] = np.where(
-        matrix[where_is_terminus] <= FrequencyThreshold.lower_si[freq],
-        ComplianceType.compliant_advance,
-        matrix_score[where_is_terminus]
+    seuils = (
+        FrequencyThreshold.lower_si[freq],
+        FrequencyThreshold.compliance_avance[freq],
+        FrequencyThreshold.compliance_retard[freq],
+        FrequencyThreshold.semi_compliance[freq],
+        FrequencyThreshold.upper_si[freq],
+        FrequencyThreshold.late_train[freq],
+        FrequencyThreshold.early_train[freq],
     )
 
-    # Les heures réelles manquantes (pd.NaT) sont remplacées par des non assignments
-    where_heure_reel_is_nan = np.where(matrix != matrix)
-    matrix_score[where_heure_reel_is_nan] = ComplianceType.situation_inacceptable_absence
+    return _score_matrice(
+        np.asarray(matrix, dtype=float),
+        np.asarray(is_terminus, dtype=bool),
+        np.asarray(next_theorique_interval, dtype=float).ravel(),
+        seuils,
+        ComplianceType.semi_compliant[MesureType.ponctualite][freq],
+        ComplianceType.not_compliant[MesureType.ponctualite][freq],
+    )
+
+
+@njit(cache=True)
+def _score_matrice(matrix, is_terminus, next_theorique_interval, seuils, score_semi_conforme, score_non_conforme):
+    matrix_score = np.empty(matrix.shape)
+
+    for i in range(matrix.shape[0]):
+        # L'intervalle précédent de la première ligne est celui de la dernière (NaN), qui n'a pas de suivant
+        intervalle_suivant = next_theorique_interval[i]
+        intervalle_precedent = next_theorique_interval[i - 1]
+
+        for j in range(matrix.shape[1]):
+            matrix_score[i, j] = _score_passage(
+                matrix[i, j], is_terminus[i], intervalle_suivant, intervalle_precedent, seuils,
+                score_semi_conforme, score_non_conforme
+            )
 
     return matrix_score
+
+
+@njit(cache=True)
+def _score_passage(ecart, is_terminus, intervalle_suivant, intervalle_precedent, seuils,
+                   score_semi_conforme, score_non_conforme):
+    lower_si, compliance_avance, compliance_retard, semi_compliance, upper_si, late_train, early_train = seuils
+
+    # Les heures réelles manquantes (NaN) sont des non assignments
+    if np.isnan(ecart):
+        return _SCORE_ABSENCE
+
+    # Exception - bus en avance au terminus : il est compliant
+    if is_terminus and ecart <= lower_si:
+        return _SCORE_CONFORME_AVANCE
+
+    # Un passage à plus d'une heure de retard ou d'avance, ou qui dépasse le passage théorique suivant (ou précédent),
+    # n'est pas assigné
+    if (ecart > late_train or ecart < early_train
+            or ecart > intervalle_suivant or ecart < -intervalle_precedent):
+        return _SCORE_ABSENCE
+
+    # Entre la borne inférieure de non compliance et une heure d'avance: SI d'avance
+    if ecart <= lower_si:
+        return _SCORE_AVANCE_SI
+
+    # Entre la borne haute de non compliance et une heure de retard: SI de retard
+    if ecart >= upper_si:
+        return _SCORE_RETARD_SI
+
+    if ecart <= compliance_avance:
+        return _SCORE_CONFORME_AVANCE
+
+    if ecart <= compliance_retard:
+        return _SCORE_CONFORME_RETARD
+
+    if ecart <= semi_compliance:
+        return score_semi_conforme
+
+    return score_non_conforme
