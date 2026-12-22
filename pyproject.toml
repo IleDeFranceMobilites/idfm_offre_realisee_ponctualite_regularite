@@ -14,6 +14,7 @@ dependencies = [
     'scipy >= 1.17.0',
     'workalendar == 17.0.0',
     'multiprocess >= 0.70.17',
+    'numba >= 0.61.0',
 ]
 maintainers = [
   {name = "Ile de France Mobilitees", email = "github@iledefrance-mobilites.fr"}
