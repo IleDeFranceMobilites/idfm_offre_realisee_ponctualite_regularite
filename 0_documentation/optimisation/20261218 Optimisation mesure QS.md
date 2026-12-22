@@ -42,7 +42,9 @@ voir « Complexité »), 6 arrêts par course ; 25 pour le grand jour et le mois
 
 ## Complexité
 
-Calcul seul, 1 jour, 1 processus, médiane de 3 (nouveau code remesuré, ancien code mesuré avant numba), volume doublé à chaque palier (50 k à 400 k de lignes de données).
+Calcul seul, 1 jour, 1 processus, médiane de 3 (nouveau code remesuré, ancien code mesuré avant numba), volume doublé à chaque palier
+(50 k à 400 k de lignes de données).
+
 Axe A : plus de lignes de transport, passages par arrêt constants. Axe B : 20 lignes de transport, plus de passages
 par arrêt.
 
@@ -129,7 +131,3 @@ identiques, et le résultat à 1 processus est inchangé.
 - Un lot ne peut pas être plus petit que la plus grosse ligne de transport.
 - Mémoire non mesurée en mode lots (les données peuvent être copiées dans chaque processus selon la méthode de création).
 - Les temps varient d'une session de mesure à l'autre ; les gains sont des rapports mesurés dans une même session.
-- Les anciens chiffres de gain par optimisation (version précédente de ce document) ont été retirés : les versions
-  intermédiaires n'existent plus, ils ne sont pas reproductibles.
-
-**Reste à faire :** comparer les sorties, et les temps, sur des données réelles.
