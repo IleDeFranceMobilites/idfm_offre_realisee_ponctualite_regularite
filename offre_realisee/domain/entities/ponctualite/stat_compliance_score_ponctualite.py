@@ -49,52 +49,34 @@ def stat_situation_inacceptable(df: pd.DataFrame) -> pd.DataFrame:
     df_si :  DataFrame
         DataFrame contenant les statistiques sur les SI pour chaque ligne.
     """
-    # Compte le nombre de SI avance par arrêts
-    df_si_grouped = df.groupby([MesurePonctualite.ligne, MesurePonctualite.sens, MesurePonctualite.arret])
-    df_si = df_si_grouped[MesurePonctualite.resultat].agg([
-        (
-            MesurePonctualite.situation_inacceptable_avance,
-            lambda x: x.isin({ComplianceType.situation_inacceptable_avance}).sum()
+    resultat = df[MesurePonctualite.resultat]
+    par_ligne = df[MesurePonctualite.ligne]
+
+    df_si = pd.DataFrame({
+        MesurePonctualite.situation_inacceptable_avance: (
+            (resultat == ComplianceType.situation_inacceptable_avance).groupby(par_ligne).sum()
         ),
-    ]).reset_index()
+        MesurePonctualite.situation_inacceptable_retard: _si_plafonnee_par_course(
+            df, ComplianceType.situation_inacceptable_retard
+        ),
+        MesurePonctualite.situation_inacceptable_sans_horaire_reel_attribue: _si_plafonnee_par_course(
+            df, ComplianceType.situation_inacceptable_absence
+        ),
+    }).fillna(0).astype(int)
 
-    df_si_grouped_by_sens = df_si.groupby([MesurePonctualite.ligne, MesurePonctualite.sens])
+    df_si[MesurePonctualite.situation_inacceptable_total] = df_si.sum(axis=1)
 
-    # SI retard plafonnée à 1 par course, même principe que la SI absence ci-dessous.
-    df_retard = df[df[MesurePonctualite.resultat] == ComplianceType.situation_inacceptable_retard]
-    df_retard = df_retard.groupby([MesurePonctualite.ligne, MesurePonctualite.sens])[InputColumns.course_id].agg(
-        lambda x: x.nunique() + x.isna().sum()
-    ).rename(MesurePonctualite.situation_inacceptable_retard).reset_index()
+    return df_si.rename_axis(MesurePonctualite.ligne).reset_index()
 
-    # SI absence plafonnée à 1 par course : une course générant au moins un passage théorique sans horaire réel
-    # attribué compte pour une seule SI. Un passage sans course renseignée compte pour une SI.
-    df_absence = df[df[MesurePonctualite.resultat] == ComplianceType.situation_inacceptable_absence]
-    df_absence = df_absence.groupby([MesurePonctualite.ligne, MesurePonctualite.sens])[InputColumns.course_id].agg(
-        lambda x: x.nunique() + x.isna().sum()
-    ).rename(MesurePonctualite.situation_inacceptable_sans_horaire_reel_attribue).reset_index()
 
-    # Somme globale par ligne/sens pour la SI avance (pas de plafonnement)
-    df_avance = df_si_grouped_by_sens[[MesurePonctualite.situation_inacceptable_avance]].sum().reset_index()
+def _si_plafonnee_par_course(df: pd.DataFrame, score_si: float) -> pd.Series:
+    """Nombre de SI de score `score_si` par ligne, plafonné à 1 par course et par sens.
+    Un passage sans course renseignée compte pour une SI."""
+    df_si = df[df[MesurePonctualite.resultat] == score_si]
+    cles = [df_si[MesurePonctualite.ligne], df_si[MesurePonctualite.sens]]
+    courses = df_si[InputColumns.course_id]
 
-    df_final = pd.merge(df_avance, df_retard, on=[MesurePonctualite.ligne, MesurePonctualite.sens], how='left')
-    df_final[MesurePonctualite.situation_inacceptable_retard] = (
-        df_final[MesurePonctualite.situation_inacceptable_retard].fillna(0).astype(int)
-    )
-    df_final = pd.merge(df_final, df_absence, on=[MesurePonctualite.ligne, MesurePonctualite.sens], how='left')
-    df_final[MesurePonctualite.situation_inacceptable_sans_horaire_reel_attribue] = (
-        df_final[MesurePonctualite.situation_inacceptable_sans_horaire_reel_attribue].fillna(0).astype(int)
-    )
-
-    # Somme les SI
-    df_final[MesurePonctualite.situation_inacceptable_total] = (
-            df_final[MesurePonctualite.situation_inacceptable_avance] +
-            df_final[MesurePonctualite.situation_inacceptable_retard] +
-            df_final[MesurePonctualite.situation_inacceptable_sans_horaire_reel_attribue]
-    )
-
-    df_final = df_final.drop(columns=[MesurePonctualite.sens])
-    df_final = df_final[MesurePonctualite.si_column_order]
-    return df_final.groupby(MesurePonctualite.ligne).sum(numeric_only=True).reset_index()
+    return (courses.groupby(cles).nunique() + courses.isna().groupby(cles).sum()).groupby(level=0).sum()
 
 
 def stat_compliance_score_ponctualite(df: pd.DataFrame, metadata_cols: list[str] = []) -> pd.DataFrame:
@@ -131,34 +113,21 @@ def stat_compliance_score_ponctualite(df: pd.DataFrame, metadata_cols: list[str]
     """
     df_si = stat_situation_inacceptable(df)
 
-    df = df.groupby([MesurePonctualite.ligne] + metadata_cols).agg(**{
-        MesurePonctualite.nombre_theorique: (MesurePonctualite.resultat, 'count'),
-        MesurePonctualite.nombre_reel: (
-            MesurePonctualite.resultat, lambda x: x.isin(_ASSIGNED_VALUES_SET).sum()
-        ),
-        MesurePonctualite.score_de_conformite: (
-            MesurePonctualite.resultat, lambda x: x[~x.isin(_SI_VALUES_SET)].sum()
-        ),
-        MesurePonctualite.avance_conforme: (
-            MesurePonctualite.resultat, lambda x: x.isin([ComplianceType.compliant_advance]).sum()
-        ),
-        MesurePonctualite.retard_conforme: (
-            MesurePonctualite.resultat, lambda x: x.isin([ComplianceType.compliant_delay]).sum()
-        ),
-        MesurePonctualite.retard_75_conforme: (
-            MesurePonctualite.resultat, lambda x: x.isin([_SEMI_COMPLIANT_HF]).sum()
-        ),
-        MesurePonctualite.retard_50_conforme: (
-            MesurePonctualite.resultat, lambda x: x.isin([_SEMI_COMPLIANT_BF]).sum()
-        ),
-        MesurePonctualite.retard_25_conforme: (
-            MesurePonctualite.resultat, lambda x: x.isin([_NOT_COMPLIANT_HF]).sum()
-        ),
-        MesurePonctualite.retard_non_conforme: (
-            MesurePonctualite.resultat, lambda x: x.isin([_NOT_COMPLIANT_BF]).sum()
-        ),
-        _NOMBRE_PREMIERS_PASSAGES: (MesurePonctualite.est_premier_passage, 'sum'),
-    }).reset_index()
+    resultat = df[MesurePonctualite.resultat]
+    indicateurs = {
+        MesurePonctualite.nombre_theorique: resultat.notna(),
+        MesurePonctualite.nombre_reel: resultat.isin(_ASSIGNED_VALUES_SET),
+        MesurePonctualite.score_de_conformite: resultat.where(~resultat.isin(_SI_VALUES_SET)),
+        MesurePonctualite.avance_conforme: resultat == ComplianceType.compliant_advance,
+        MesurePonctualite.retard_conforme: resultat == ComplianceType.compliant_delay,
+        MesurePonctualite.retard_75_conforme: resultat == _SEMI_COMPLIANT_HF,
+        MesurePonctualite.retard_50_conforme: resultat == _SEMI_COMPLIANT_BF,
+        MesurePonctualite.retard_25_conforme: resultat == _NOT_COMPLIANT_HF,
+        MesurePonctualite.retard_non_conforme: resultat == _NOT_COMPLIANT_BF,
+        _NOMBRE_PREMIERS_PASSAGES: df[MesurePonctualite.est_premier_passage],
+    }
+    df = df.assign(**indicateurs).groupby([MesurePonctualite.ligne] + metadata_cols)[list(indicateurs)].sum()
+    df = df.reset_index()
 
     df[MesurePonctualite.nombre_mesures_reelles] = (
         df[MesurePonctualite.nombre_reel] - df[_NOMBRE_PREMIERS_PASSAGES]

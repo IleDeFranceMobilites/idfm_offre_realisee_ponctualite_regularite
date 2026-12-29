@@ -353,8 +353,9 @@ offre_realisee
     --preparation --mesure --ponctualite --no-regularite --no-aggregation
 ```
 
-Sur une plage de plusieurs jours, `--n-thread` répartit les journées sur plusieurs processus en parallèle (valeur par
-défaut : 1, soit un traitement séquentiel).
+`--n-thread` répartit le calcul des mesures sur plusieurs processus en parallèle (valeur par défaut : 1, soit un
+traitement séquentiel). S'il y a au moins autant de jours que de processus, chaque processus traite des journées
+entières. Sinon, les journées sont traitées une par une et leurs lignes sont réparties entre les processus.
 
 ##### Ce que produit la préparation
 

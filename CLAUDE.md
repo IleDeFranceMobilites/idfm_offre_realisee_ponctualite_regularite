@@ -83,7 +83,9 @@ Hexagonal, inside the single `offre_realisee/` package. Respect the layering whe
 - **`domain/usecases/`** — orchestration: `create_mesure_qs_ponctualite.py`,
   `create_mesure_qs_regularite.py`, `aggregate_mesure_qs.py`, `download_calendrier_scolaire.py`,
   `prepare_offre_realisee.py`.
-  The `*_date_range` variants fan out over days with `multiprocess.Pool(processes=n_thread)`.
+  The `*_date_range` variants delegate to `calcul_en_parallele.py`: a `multiprocess.Pool(processes=n_thread)` over
+  days when there are at least `n_thread` days, otherwise days run one by one and each day's lignes are split into
+  `n_thread` balanced lots computed in parallel (a ligne's stats never depend on another ligne).
 - **`infrastructure/`** — adapters: `LocalFileSystemHandler` (implements all three filesystem ports;
   all parquet/CSV paths and auto-mkdir live here) and `CalendrierScolaireApiHandler`.
 - **`offre_realisee/__init__.py`** — argparse CLI (`main`) plus `compute_qs`, the only place the

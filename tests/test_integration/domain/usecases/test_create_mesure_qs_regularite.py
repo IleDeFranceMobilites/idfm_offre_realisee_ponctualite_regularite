@@ -1,6 +1,7 @@
 import os
 import shutil
 from datetime import datetime
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -9,6 +10,7 @@ from offre_realisee.config.file_extensions import FileExtensions
 from offre_realisee.config.offre_realisee_config import MesureType
 from offre_realisee.domain.usecases.create_mesure_qs_regularite import (create_mesure_qs_regularite,
                                                                         create_mesure_qs_regularite_date_range)
+from offre_realisee.domain.usecases.calcul_en_parallele import calcule_par_lots_de_lignes
 from tests.test_data import TEST_DATA_PATH
 from offre_realisee.infrastructure.local_file_system_handler import LocalFileSystemHandler
 
@@ -39,7 +41,8 @@ def file_system_fixture():
     shutil.rmtree(RESULT_PATH)
 
 
-def test_create_mesure_qs_regularite(file_system_fixture):
+@pytest.mark.parametrize('n_thread', [1, 2])
+def test_create_mesure_qs_regularite(file_system_fixture, n_thread):
     # Given
     local_file_system_handler = LocalFileSystemHandler(
         data_path=TEST_DATA_PATH,
@@ -52,9 +55,14 @@ def test_create_mesure_qs_regularite(file_system_fixture):
     date = START_DATE
 
     # When
-    create_mesure_qs_regularite(file_system_handler=local_file_system_handler, date=date)
+    with patch(
+            'offre_realisee.domain.usecases.create_mesure_qs_regularite.calcule_par_lots_de_lignes',
+            wraps=calcule_par_lots_de_lignes
+    ) as calcule_par_lots_de_lignes_espion:
+        create_mesure_qs_regularite(file_system_handler=local_file_system_handler, date=date, n_thread=n_thread)
 
     # Assert
+    assert calcule_par_lots_de_lignes_espion.call_args.kwargs['n_thread'] == n_thread
     expected_result = pd.read_csv(EXPECTED_FILE)
     result = pd.read_csv(
         os.path.join(RESULT_PATH, f"mesure_{MesureType.regularite}_{date.strftime('%Y_%m_%d')}" + FileExtensions.csv))

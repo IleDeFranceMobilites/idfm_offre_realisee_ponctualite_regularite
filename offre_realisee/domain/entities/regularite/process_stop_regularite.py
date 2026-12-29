@@ -1,11 +1,40 @@
+import numpy as np
 import pandas as pd
 
 from offre_realisee.config.offre_realisee_config import MesureRegularite
 from offre_realisee.domain.entities.regularite.compliance_score import (
-    calculate_compliance_score_for_each_borne)
-from offre_realisee.domain.entities.regularite.compliance_score import choose_best_score
+    calculate_compliance_score_for_each_borne, choose_best_score)
 from offre_realisee.domain.entities.regularite.matching_heure_theorique_reelle_regularite import (
-    matching_heure_theorique_reelle_regularite)
+    formate_to_dataframe, match_heures_triees, sort_heures)
+
+
+def score_stops_regularite(matchings: list[dict[str, np.ndarray]]) -> pd.DataFrame:
+    """Calcule en une seule fois les scores de conformité des passages d'un ou plusieurs arrêts.
+
+    Parameters
+    ----------
+    matchings : list
+        Matching de chaque arrêt (cf. match_heures_triees), avec au moins 2 passages réels et 2 théoriques.
+
+    Returns
+    ----------
+     df_score : DataFrame
+        DataFrame qui contient les scores de conformité, les arrêts étant concaténés dans l'ordre de la liste.
+    """
+    # Met bout à bout les colonnes des matchings de tous les arrêts
+    matching_tous_arrets = {
+        colonne: np.concatenate([matching[colonne] for matching in matchings])
+        for colonne in matchings[0]
+    }
+    matched_df = formate_to_dataframe(matching_tous_arrets)
+
+    df_score = calculate_compliance_score_for_each_borne(matched_df)
+
+    # Les heures réelles étant triées, le premier passage de chaque arrêt est la première ligne de son bloc
+    nb_passages_par_arret = [len(matching[MesureRegularite.heure_reelle]) for matching in matchings]
+    index_premiers_passages = np.cumsum([0] + nb_passages_par_arret[:-1])
+
+    return choose_best_score(df_score, index_premiers_passages=index_premiers_passages)
 
 
 def process_stop_regularite(df_by_stop: pd.DataFrame, metadata_cols: list[str] = []) -> pd.DataFrame:
@@ -27,23 +56,14 @@ def process_stop_regularite(df_by_stop: pd.DataFrame, metadata_cols: list[str] =
      df_score : DataFrame
         DataFrame qui contient les scores de conformité pour tous les passages d'un arrêt sur la période analysée
     """
-    #  If no passage reel is present no regularity score is computed
-    if df_by_stop[MesureRegularite.heure_reelle].count() == 0:
+    heure_theorique_sorted = sort_heures(df_by_stop[MesureRegularite.heure_theorique])
+    heure_reelle_sorted = sort_heures(df_by_stop[MesureRegularite.heure_reelle])
+
+    #  Il faut au moins 2 passages théoriques et 2 passages réels pour calculer un score de régularité
+    if len(heure_theorique_sorted) <= 1 or len(heure_reelle_sorted) <= 1:
         return pd.DataFrame()
 
-    #  If only one passage theorique is present no regularity score can be computed
-    if df_by_stop[MesureRegularite.heure_theorique].count() <= 1:
-        return pd.DataFrame()
-
-    matched_df = matching_heure_theorique_reelle_regularite(df_by_stop)
-
-    if all(matched_df[MesureRegularite.difference_reelle] != matched_df[
-            MesureRegularite.difference_reelle]):
-        return pd.DataFrame()
-
-    df_score = calculate_compliance_score_for_each_borne(matched_df)
-
-    df_score = choose_best_score(df_score)
+    df_score = score_stops_regularite([match_heures_triees(heure_theorique_sorted, heure_reelle_sorted)])
 
     for metadata_column in metadata_cols:
         df_score[metadata_column] = df_by_stop[metadata_column].iloc[0]

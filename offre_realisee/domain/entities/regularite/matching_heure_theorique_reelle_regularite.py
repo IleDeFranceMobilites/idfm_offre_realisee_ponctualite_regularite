@@ -4,38 +4,76 @@ import pandas as pd
 from offre_realisee.config.offre_realisee_config import MesureRegularite
 
 
-def _formate_to_dataframe(matching_array: np.ndarray) -> pd.DataFrame:
-    """
-    Fonction qui permet de formater un tableau numpy en DataFrame avec les colonnes suivantes : "HEURE_RELLE",
-    "DIFFERENCE_REELLE", "HEURE_THEORIQUE_INF", "DIFFERENCE_THEORIQUE_INF", "HEURE_THEORIQUE_SUP",
-    "DIFFERENCE_THEORIQUE_SUP"
+def sort_heures(heures: pd.Series) -> np.ndarray:
+    """Retourne les heures non nulles, triées, au format numpy datetime64 (UTC)."""
+    heures_utc = pd.to_datetime(heures, utc=True).values
+    heures_renseignees = heures_utc[~np.isnat(heures_utc)]
+
+    return np.sort(heures_renseignees)
+
+
+def match_heures_triees(heure_theorique_sorted: np.ndarray, heure_reelle_sorted: np.ndarray) -> dict[str, np.ndarray]:
+    """Associe à chaque heure réelle ses heures théoriques inférieure et supérieure (tableaux numpy).
 
     Parameters
     ----------
-    matching_array : np.ndarray
-                        Array qui contient les heures réelles, les heures théoriques inférieures et supérieures, les
-                        différences réelles, théoriques inf. et théoriques sup.
+    heure_theorique_sorted : np.ndarray
+        Heures théoriques d'un arrêt, triées et sans valeur nulle (cf. sort_heures).
+    heure_reelle_sorted : np.ndarray
+        Heures réelles d'un arrêt, triées et sans valeur nulle (cf. sort_heures).
+
     Returns
     ----------
-    matching_array_df : pd.DataFrame
-                        DataFrame formaté
+    matching : dict
+        Colonnes du matching : un tableau par colonne, une valeur par heure réelle.
     """
-    matching_array_df = pd.DataFrame(matching_array, columns=[MesureRegularite.heure_reelle,
-                                                              MesureRegularite.difference_reelle,
-                                                              MesureRegularite.heure_theorique_inf,
-                                                              MesureRegularite.difference_theorique_inf,
-                                                              MesureRegularite.heure_theorique_sup,
-                                                              MesureRegularite.difference_theorique_sup])
+    indices_superieur = np.searchsorted(heure_theorique_sorted, heure_reelle_sorted)
+    indices_inferieur = indices_superieur - 1
 
-    for col in [MesureRegularite.difference_reelle, MesureRegularite.difference_theorique_inf,
-                MesureRegularite.difference_theorique_sup]:
-        matching_array_df[col] = pd.to_timedelta(matching_array_df[col])
+    # If there are several real values lower than the first theoretical value,
+    # compare the difference with the second theoretical time
+    indices_superieur[1:][indices_superieur[1:] == 0] = 1
+
+    # Intervalles avec le passage précédent
+    intervalle_vide = np.array(['NaT'], dtype='timedelta64[ns]')
+    diff_theorique = np.concatenate([intervalle_vide, np.diff(heure_theorique_sorted), intervalle_vide])
+    diff_reelle = np.concatenate([intervalle_vide, np.diff(heure_reelle_sorted)])
+
+    # La première heure n'est pas assignable pour une comparaison, elle ne possède pas de valeur d'intervalle.
+    # La dernière valeur (NaT) sert de padding aux indices hors bornes.
+    heure_vide = np.array(['NaT'], dtype=heure_theorique_sorted.dtype)
+    heure_theorique = np.concatenate([heure_vide, heure_theorique_sorted[1:], heure_vide])
+
+    return {
+        MesureRegularite.heure_reelle: heure_reelle_sorted,
+        MesureRegularite.difference_reelle: diff_reelle,
+        MesureRegularite.heure_theorique_inf: heure_theorique[indices_inferieur],
+        MesureRegularite.difference_theorique_inf: diff_theorique[indices_inferieur],
+        MesureRegularite.heure_theorique_sup: heure_theorique[indices_superieur],
+        MesureRegularite.difference_theorique_sup: diff_theorique[indices_superieur],
+    }
+
+
+def formate_to_dataframe(matching: dict[str, np.ndarray]) -> pd.DataFrame:
+    """Construit le DataFrame du matching, avec les heures localisées en UTC.
+
+    Parameters
+    ----------
+    matching : dict
+        Colonnes du matching (cf. match_heures_triees).
+
+    Returns
+    ----------
+    matching_df : pd.DataFrame
+        DataFrame formaté
+    """
+    matching_df = pd.DataFrame(matching)
 
     for col in [MesureRegularite.heure_reelle, MesureRegularite.heure_theorique_inf,
                 MesureRegularite.heure_theorique_sup]:
-        matching_array_df[col] = pd.to_datetime(matching_array_df[col], utc=True)
+        matching_df[col] = matching_df[col].dt.tz_localize('UTC')
 
-    return matching_array_df
+    return matching_df
 
 
 def matching_heure_theorique_reelle_regularite(df_by_stop: pd.DataFrame) -> pd.DataFrame:
@@ -55,33 +93,7 @@ def matching_heure_theorique_reelle_regularite(df_by_stop: pd.DataFrame) -> pd.D
         DataFrame qui contient les heures réelles, les heures théoriques inférieures et supérieures associées et les
         différences réelles, théoriques inf. et théoriques sup.
     """
-    heure_theorique_sorted = np.sort(df_by_stop[MesureRegularite.heure_theorique].dropna().to_numpy())
-    heure_reelle_sorted = np.sort(df_by_stop[MesureRegularite.heure_reelle].dropna().to_numpy())
-
-    indices_superieur = np.searchsorted(heure_theorique_sorted, heure_reelle_sorted)
-    indices_inferieur = indices_superieur - 1
-
-    # If there are several real values lower than the first theoretical value,
-    # compare the difference with the second theoretical time
-    indices_superieur[1:][indices_superieur[1:] == 0] = 1
-
-    diff_theorique = np.concatenate([[np.timedelta64('NaT')], heure_theorique_sorted[1:] - heure_theorique_sorted[:-1]])
-    diff_reelle = np.concatenate([[np.timedelta64('NaT')], heure_reelle_sorted[1:] - heure_reelle_sorted[:-1]])
-
-    # La première heure n'est pas assignable pour une comparaison, elle ne possède pas de valeur d'intervalle
-    heure_theorique_sorted[0] = np.datetime64('NaT')
-
-    heure_theorique_with_diff = np.column_stack([heure_theorique_sorted, diff_theorique])
-    heure_reelle_with_diff = np.column_stack([heure_reelle_sorted, diff_reelle])
-
-    heure_theorique_with_diff_and_padding = np.concatenate(
-        [heure_theorique_with_diff, [[np.datetime64('NaT'), np.timedelta64('NaT')]]]
-    )
-
-    matching_array = np.column_stack((
-        heure_reelle_with_diff,
-        heure_theorique_with_diff_and_padding[indices_inferieur],
-        heure_theorique_with_diff_and_padding[indices_superieur]
+    return formate_to_dataframe(match_heures_triees(
+        sort_heures(df_by_stop[MesureRegularite.heure_theorique]),
+        sort_heures(df_by_stop[MesureRegularite.heure_reelle]),
     ))
-
-    return _formate_to_dataframe(matching_array)

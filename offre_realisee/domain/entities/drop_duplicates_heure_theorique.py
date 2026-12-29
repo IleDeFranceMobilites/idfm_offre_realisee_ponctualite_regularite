@@ -24,7 +24,10 @@ def drop_duplicates_heure_theorique(df_offre_realisee: pd.DataFrame) -> pd.DataF
     df_offre_realisee = df_offre_realisee.drop_duplicates()
     mask = df_offre_realisee[InputColumns.heure_theorique].notnull()
 
-    df_offre_realisee_not_null = df_offre_realisee[mask].sort_values(by=InputColumns.heure_reelle).drop_duplicates(
+    # Tri stable : l'ordre des lignes à égalité d'heure réelle ne dépend pas de la taille du DataFrame
+    df_offre_realisee_not_null = df_offre_realisee[mask].sort_values(
+        by=InputColumns.heure_reelle, kind='stable'
+    ).drop_duplicates(
         subset=[InputColumns.ligne, InputColumns.sens, InputColumns.arret, InputColumns.is_terminus,
                 InputColumns.heure_theorique]
     )

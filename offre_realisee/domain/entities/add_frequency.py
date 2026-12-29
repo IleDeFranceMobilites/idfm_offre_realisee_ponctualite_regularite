@@ -1,10 +1,33 @@
 from datetime import timedelta
 
+import numpy as np
 import pandas as pd
 
 from offre_realisee.config.offre_realisee_config import MesurePonctualite, FrequenceType
 
 FREQUENCY_THRESHOLD = timedelta(hours=1)
+FREQUENCY_NB_PASSAGES_SUIVANTS = 5
+
+
+def masque_haute_frequence(heures_theoriques: np.ndarray) -> np.ndarray:
+    """Indique les passages en haute fréquence : moins de FREQUENCY_THRESHOLD avec le 5e passage suivant.
+
+    Parameters
+    ----------
+    heures_theoriques : ndarray
+        Heures théoriques (datetime64) d'un arrêt, triées et sans valeurs manquantes.
+    """
+    ecarts_avec_passage_suivant = (
+        heures_theoriques[FREQUENCY_NB_PASSAGES_SUIVANTS:] - heures_theoriques[:-FREQUENCY_NB_PASSAGES_SUIVANTS]
+    )
+
+    # Les derniers passages n'ont pas de 5e passage suivant : ils restent à False
+    est_haute_frequence = np.zeros(len(heures_theoriques), dtype=bool)
+    est_haute_frequence[:-FREQUENCY_NB_PASSAGES_SUIVANTS] = (
+        ecarts_avec_passage_suivant < np.timedelta64(FREQUENCY_THRESHOLD)
+    )
+
+    return est_haute_frequence
 
 
 def add_frequency(df_by_stop: pd.DataFrame) -> pd.DataFrame:
@@ -29,14 +52,14 @@ def add_frequency(df_by_stop: pd.DataFrame) -> pd.DataFrame:
     df_by_stop = df_by_stop.sort_values(by=MesurePonctualite.heure_theorique)
     heure_theorique_col = df_by_stop[MesurePonctualite.heure_theorique]
 
-    difference_current_and_fifth_following = heure_theorique_col.dropna().diff(5).shift(-5)
-    difference_under_threshold = difference_current_and_fifth_following < FREQUENCY_THRESHOLD
-    difference_under_threshold_index = difference_under_threshold[difference_under_threshold].index
+    heures_renseignees = heure_theorique_col.dropna()
+    est_haute_frequence = masque_haute_frequence(heures_renseignees.values)
+    index_haute_frequence = heures_renseignees.index[est_haute_frequence]
 
     df_by_stop.loc[heure_theorique_col.notna(), MesurePonctualite.frequence] = FrequenceType.basse_frequence
-    df_by_stop.loc[difference_under_threshold_index, MesurePonctualite.frequence] = FrequenceType.haute_frequence
+    df_by_stop.loc[index_haute_frequence, MesurePonctualite.frequence] = FrequenceType.haute_frequence
 
-    if len(difference_under_threshold_index) > 0:
+    if len(index_haute_frequence) > 0:
         df_by_stop[MesurePonctualite.tag_frequence] = FrequenceType.haute_frequence
     else:
         df_by_stop[MesurePonctualite.tag_frequence] = FrequenceType.basse_frequence
